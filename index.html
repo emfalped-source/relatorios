@@ -1147,8 +1147,7 @@ function montarSecoes() {
       }).join('') + '</fieldset></div>';
     }).join('') + htmlEnc();
   $('#f-ee').addEventListener('change', aplicarEE);
-  $('#f-enc').addEventListener('change', aplicarEnc);
-  $('#secoes').addEventListener('change', function (e) { if (e.target.name && /^e-/.test(e.target.name)) aplicarEnc(); });
+  $('#secoes').addEventListener('change', function (e) { if (e.target.name && /^e-/.test(e.target.name)) setTimeout(aplicarEnc, 0); });
   // "um": tocar de novo desmarca; "nenhum" é exclusivo
   $('#habSec').addEventListener('click', alternarRadio);
   $('#secoes').addEventListener('click', function (e) {
@@ -1173,36 +1172,36 @@ function alternarRadio(e) {
 function htmlEnc() {
   var opt = function (lista) { return '<option value="">Escolha</option>' + lista.map(function (o, i) { return '<option value="' + i + '">' + esc(o[0]) + '</option>'; }).join(''); };
   return '<div class="sheet"><fieldset><legend>Observações para encaminhamento</legend>' +
-    '<label class="switch"><input type="checkbox" id="f-enc"><span>Preencher quando a família ou a escola pedir relatório para avaliação de saúde (médico, neurologista, psicólogo, fonoaudiólogo). Descreva o que você vê em aula, sem nomear diagnósticos.</span></label>' +
-    '<div id="encCorpo" style="display:none;flex-direction:column;gap:14px">' +
-    '<p class="hint" style="margin:0">Marque os sinais que você observa. Ao marcar, aparecem campos de frequência, desde quando e exemplo. Nos blocos 3 a 8 o exemplo é obrigatório: conte o que aconteceu, quando e o que ' + 'o estudante fez. É o exemplo que permite ao profissional de saúde entender o caso.</p>' +
+    '<p class="hint" style="margin:0 0 10px"><b>Obrigatório para todos os professores.</b> Estas observações servem para quando a família ou a escola pedir relatório para avaliação de saúde (médico, neurologista, psicólogo, fonoaudiólogo). Descreva o que você vê em aula, sem nomear diagnósticos.</p>' +
+    '<div id="encCorpo" style="display:flex;flex-direction:column;gap:14px">' +
+    '<p class="hint" style="margin:0">Responda os blocos 1 a 7 e o bloco 9: marque os sinais que você observa ou "Não observo nenhum destes sinais". Ao marcar um sinal, aparecem campos de frequência, desde quando e exemplo. Nos blocos 3 a 7 o exemplo é obrigatório: conte o que aconteceu, quando e o que ' + 'o estudante fez. Se marcar algum sinal, o bloco 8 (o que a escola já tentou) também passa a ser obrigatório.</p>' +
     ENC.map(function (b, bi) {
       var ops = b.ops.map(function (o, i) { return '<label class="chip"><input type="checkbox" name="e-' + b.k + '" value="' + i + '"><span>' + esc(o[0]) + '</span></label>'; }).join('');
+      if (!b.acoes) ops += '<label class="chip"><input type="checkbox" name="e-' + b.k + '" value="n"><span>Não observo nenhum destes sinais</span></label>';
       var det = b.acoes ?
-        '<label class="f"><span>O que foi feito e como o estudante respondeu (obrigatório)</span><textarea id="e-' + b.k + '-ex" placeholder="Ex.: em agosto, passou a sentar perto da professora e a receber as tarefas em partes; terminou mais atividades nas duas primeiras semanas, depois voltou a se dispersar."></textarea></label>' :
+        '<label class="f"><span>O que foi feito e como o estudante respondeu (obrigatório se você marcou algum sinal)</span><textarea id="e-' + b.k + '-ex" placeholder="Ex.: em agosto, passou a sentar perto da professora e a receber as tarefas em partes; terminou mais atividades nas duas primeiras semanas, depois voltou a se dispersar."></textarea></label>' :
         '<div class="grid"><label class="f"><span>Com que frequência</span><select id="e-' + b.k + '-f">' + opt(FREQ) + '</select></label>' +
         '<label class="f"><span>Desde quando</span><select id="e-' + b.k + '-d">' + opt(DESDE) + '</select></label></div>' +
         '<label class="f"><span>Em que situações aparece</span><input type="text" id="e-' + b.k + '-sit" placeholder="Ex.: nas atividades escritas longas e depois do recreio"></label>' +
         '<label class="f"><span>O que ajuda</span><input type="text" id="e-' + b.k + '-aj" placeholder="Ex.: sentar perto da professora, receber a tarefa em partes"></label>' +
         '<label class="f"><span>Exemplo concreto (' + (b.ex ? 'obrigatório' : 'opcional') + ')</span><textarea id="e-' + b.k + '-ex" placeholder="Ex.: no dia 12/11, durante a cópia do quadro, parou na segunda linha, ficou 20 minutos mexendo no estojo e só retomou quando a professora apontou a linha."></textarea></label>';
-      return '<div class="grp" data-enc="' + b.k + '"><div class="lbl">' + (bi + 1) + '. ' + esc(b.t) + ' <small>(marque o que observa)</small></div>' +
+      return '<div class="grp" data-enc="' + b.k + '"><div class="lbl">' + (bi + 1) + '. ' + esc(b.t) + ' <small>(' + (b.acoes ? 'marque o que foi feito' : 'obrigatório: marque o que observa') + ')</small></div>' +
         '<div class="chips">' + ops + '</div><div class="enc-det" id="e-' + b.k + '-det" hidden>' + det + '</div></div>';
     }).join('') + '</div></fieldset></div>';
 }
 function aplicarEnc() {
-  var on = $('#f-enc').checked;
-  $('#encCorpo').style.display = on ? 'flex' : 'none';
   ENC.forEach(function (b) {
-    var marc = [].some.call(document.getElementsByName('e-' + b.k), function (x) { return x.checked; });
+    var marc = [].some.call(document.getElementsByName('e-' + b.k), function (x) { return x.checked && x.value !== 'n'; });
     $('#e-' + b.k + '-det').hidden = !(marc || b.acoes || $('#e-' + b.k + '-ex').value.trim());
   });
 }
 function valNum(id) { var v = $(id).value; return v === '' ? null : Number(v); }
 function lerEnc() {
-  if (!$('#f-enc').checked) return null;
   var o = {};
   ENC.forEach(function (b) {
-    var s = [].filter.call(document.getElementsByName('e-' + b.k), function (x) { return x.checked; }).map(function (x) { return Number(x.value); });
+    var marc = [].filter.call(document.getElementsByName('e-' + b.k), function (x) { return x.checked; });
+    if (!b.acoes && marc.some(function (x) { return x.value === 'n'; })) { o[b.k] = { nenhum: 1 }; return; }
+    var s = marc.map(function (x) { return Number(x.value); });
     var ex = $('#e-' + b.k + '-ex').value.trim();
     if (b.acoes) { if (s.length || ex) o[b.k] = { s: s, ex: ex }; return; }
     if (!s.length) return;
@@ -1213,21 +1212,26 @@ function lerEnc() {
   });
   return o;
 }
-function validarEnc(o) {
-  if (!o) return '';
+// Todos os professores respondem os blocos de sinais (marcando o que observam ou "Não observo"). Registro lido de folha impressa
+// fica dispensado, porque a folha não traz esses itens e a coordenação não responde pelo professor.
+function temSinal(e) { return !!(e && !e.nenhum && e.s && e.s.length); }
+function validarEnc(o, daFolha) {
+  o = o || {};
   for (var i = 0; i < ENC.length; i++) {
     var b = ENC[i], e = o[b.k];
-    if (b.ex && e && e.s.length && e.ex.length < 25) return 'Em "' + b.t + '", escreva um exemplo concreto: o que aconteceu, quando e o que o estudante fez.';
+    if (!b.acoes && !e && !daFolha) return 'Responda o bloco "' + (i + 1) + '. ' + b.t + '": marque o que observa ou "Não observo nenhum destes sinais". As observações para encaminhamento são obrigatórias.';
+    if (b.ex && temSinal(e) && e.ex.length < 25) return 'Em "' + b.t + '", escreva um exemplo concreto: o que aconteceu, quando e o que o estudante fez.';
   }
+  if (!ENC.some(function (b) { return !b.acoes && temSinal(o[b.k]); })) return '';
   var t = o.tent;
   if (!t || t.ex.length < 25) return 'Em "O que a escola já tentou", conte o que foi feito e como o estudante respondeu. Sem isso o profissional de saúde não sabe o que já foi testado.';
   return '';
 }
 function preencherEnc(o) {
-  $('#f-enc').checked = !!o;
   ENC.forEach(function (b) {
     var e = (o && o[b.k]) || {}, set = {};
     (e.s || []).forEach(function (i) { set[i] = 1; });
+    if (e.nenhum) set.n = 1;
     [].forEach.call(document.getElementsByName('e-' + b.k), function (x) { x.checked = !!set[x.value]; });
     $('#e-' + b.k + '-ex').value = e.ex || '';
     if (!b.acoes) {
@@ -1335,9 +1339,9 @@ $('#form').addEventListener('submit', function (e) {
   e.preventDefault();
   if (!atual) return;
   var f = filtroAtual(), dados = lerDados();
-  var tem = Object.keys(dados).some(function (k) { return k !== 'ee'; }) || $('#f-consid').value.trim();
+  var tem = Object.keys(dados).some(function (k) { return k !== 'ee' && (k !== 'enc' || Object.keys(dados.enc).length); }) || $('#f-consid').value.trim();
   if (!tem) { $('#form-msg').textContent = 'Marque pelo menos uma opção ou escreva sua consideração.'; return; }
-  var errEnc = validarEnc(dados.enc);
+  var errEnc = validarEnc(dados.enc, !!folhaAtual);
   if (errEnc) { $('#form-msg').textContent = errEnc; toast(errEnc); return; }
   var c = { id: meu ? meu.id : '', anoLetivo: f.ano, periodo: f.per, turma: atual.turma, estudanteId: atual.id, estudante: atual.nome,
     componente: f.comp, professor: $('#f-prof').value.trim(), dados: dados, consideracao: $('#f-consid').value.trim() };
@@ -1518,7 +1522,8 @@ function complementos() {
 function secaoEnc(contribs) {
   var cs = contribs.filter(function (c) { return c.dados && c.dados.enc && Object.keys(c.dados.enc).length; })
     .sort(function (a, b) { return ((COMPPOR[a.componente] || {}).i || 99) - ((COMPPOR[b.componente] || {}).i || 99); });
-  if (!cs.length) return null;
+  // Só entra no relatório se algum professor marcou algum sinal; quem respondeu "Não observo" conta no total de professores
+  if (!cs.some(function (c) { return ENC.some(function (b) { return !b.acoes && temSinal(c.dados.enc[b.k]); }); })) return null;
   var Y = cs.length, ps = [];
   ps.push('As observações a seguir foram registradas ' + (Y === 1 ? prefixo([cs[0].componente]).replace(/^E/, 'e').replace(/^N/, 'n') : 'por ' + Y + ' professores (' + joinPt(cs.map(function (c) { return c.componente; })) + ')') +
     ', a partir do dia a dia escolar. Elas descrevem comportamentos observados em aula e não têm caráter diagnóstico.');
@@ -1527,7 +1532,7 @@ function secaoEnc(contribs) {
   ENC.filter(function (b) { return !b.acoes; }).concat(ENC.filter(function (b) { return b.acoes; })).forEach(function (b) {
     var marc = {}, det = [];
     cs.forEach(function (c) {
-      var e = c.dados.enc[b.k]; if (!e) return;
+      var e = c.dados.enc[b.k]; if (!e || e.nenhum) return;
       (e.s || []).forEach(function (i) { (marc[i] = marc[i] || []).push(c.componente); });
       det.push({ c: c.componente, e: e });
     });
