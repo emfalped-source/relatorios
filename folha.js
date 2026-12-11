@@ -5,8 +5,8 @@
 (function (root) {
   'use strict';
 
-  var VERSAO = '2'; // 2: seção de vínculos, bem-estar e contexto. Folhas impressas na versão 1 continuam sendo lidas com o layout antigo.
-  var ACEITAS = { '1': 1, '2': 1 };
+  var VERSAO = '3'; // 2: seção de vínculos, bem-estar e contexto. 3: observações para encaminhamento (obrigatórias). Folhas de versões antigas continuam sendo lidas com o layout delas.
+  var ACEITAS = { '1': 1, '2': 1, '3': 1 };
   var L = {
     W: 210, H: 297,
     mk: { s: 9, c: [[14, 14], [196, 14], [196, 283], [14, 283]] }, // TL, TR, BR, BL
@@ -34,7 +34,8 @@
      Devolve {paginas: n, blocos: [...desenho], caixas: [{p, x, y, chave, rot}]}. */
   function layout(cfg, comp, ano, ver) {
     var SEC = String(ver || VERSAO) === '1' ? cfg.SECOES.filter(function (s) { return !s.v2; }) : cfg.SECOES;
-    var blocos = [], caixas = [], p = 1, y = L.inicio1;
+    var comEnc = Number(ver || VERSAO) >= 3 && cfg.ENC;
+    var blocos = [], caixas = [], escritas = [], p = 1, y = L.inicio1;
     function cabe(h) { if (y + h > L.yMax) { p++; y = L.inicioN; } }
     function caixa(x, yy, chave, rot) { caixas.push({ p: p, x: x, y: yy, chave: chave, rot: rot }); blocos.push({ p: p, t: 'box', x: x, y: yy }); }
 
@@ -109,17 +110,66 @@
         y += linhas * RH + 1.6;
       });
     });
+    // Observações para encaminhamento (versão 3): sinais, frequência, desde quando e linhas para o texto à mão.
+    var nSec = SEC.length;
+    if (comEnc) {
+      nSec++;
+      function grade(ops, chave, rotG, fonte) {
+        var maior = Math.max.apply(0, ops.map(function (o) { return o.r.length; }));
+        var nc = maior <= 25 ? 4 : maior <= 33 ? 3 : 2, linhas = Math.ceil(ops.length / nc), cw = (L.x1 - L.x0) / nc;
+        return { h: linhas * RH + 1.6, nc: nc, desenhar: function () {
+          ops.forEach(function (o, i) {
+            var col = Math.floor(i / linhas), lin = i % linhas, cx = L.x0 + col * cw, cy = y + lin * RH;
+            caixa(cx + 1.7, cy, chave(o), rotG + ': ' + o.r);
+            blocos.push({ p: p, t: 'txt', x: cx + 4.3, y: cy + 1.1, s: o.r, f: fonte || (nc === 4 && maior > 22 ? 7 : 7.6) });
+          });
+          y += linhas * RH + 1.6;
+        } };
+      }
+      var ELH = 6.5;
+      cfg.ENC.forEach(function (b, bi) {
+        var ENL = b.ex || b.acoes ? 3 : 2; // blocos com texto obrigatório têm mais linhas
+        var ops = b.ops.map(function (o, i) { return { r: o[0], v: i }; });
+        if (!b.acoes) ops.push({ r: 'Não observo nenhum destes sinais', v: 'n' });
+        var gs = grade(ops, function (o) { return { t: 'e', k: b.k, v: o.v }; }, b.t);
+        var gf = b.acoes ? null : grade(cfg.FREQ.map(function (o, i) { return { r: o[0], v: i }; }), function (o) { return { t: 'ef', k: b.k, i: o.v }; }, b.t + ', frequência', 7);
+        var gd = b.acoes ? null : grade(cfg.DESDE.map(function (o, i) { return { r: o[0], v: i }; }), function (o) { return { t: 'ed', k: b.k, i: o.v }; }, b.t + ', desde quando', 7);
+        var h = 4 + gs.h + (gf ? 4 + gf.h + 4 + gd.h : 0) + 4 + ENL * ELH + 3 + (bi === 0 ? 15 : 0);
+        cabe(h);
+        if (bi === 0) {
+          if (y > L.inicioN) y += 1;
+          blocos.push({ p: p, t: 'tit', x: L.x0, y: y, s: nSec + '. OBSERVAÇÕES PARA ENCAMINHAMENTO (OBRIGATÓRIO)' });
+          quebra('Responda todos os blocos de sinais: marque o que você observa em aula ou "Não observo nenhum destes sinais". Se marcar algum sinal, marque também a frequência e desde quando e escreva nas linhas. Descreva o que vê, sem nomear diagnósticos.', 118)
+            .forEach(function (l, i) { blocos.push({ p: p, t: 'txt', x: L.x0, y: y + 4.3 + i * 3.3, s: l, f: 7.4, i: 1 }); });
+          y += 15;
+        }
+        blocos.push({ p: p, t: 'grp', x: L.x0, y: y, s: (bi + 1) + '. ' + b.t, d: b.acoes ? '(marque o que foi feito)' : '(marque o que observa ou "Não observo")' });
+        y += 4;
+        gs.desenhar();
+        if (gf) {
+          blocos.push({ p: p, t: 'grp', x: L.x0, y: y, s: 'Com que frequência', d: '(se marcou sinal; marque uma)' }); y += 4; gf.desenhar();
+          blocos.push({ p: p, t: 'grp', x: L.x0, y: y, s: 'Desde quando', d: '(se marcou sinal; marque uma)' }); y += 4; gd.desenhar();
+        }
+        var rotL = b.acoes ? 'O que foi feito e como o estudante respondeu' : 'Em que situações aparece, o que ajuda e um exemplo concreto';
+        var obs = b.acoes ? '(obrigatório se marcou algum sinal acima)' : b.ex ? '(exemplo obrigatório se marcou sinal)' : '(opcional)';
+        blocos.push({ p: p, t: 'grp', x: L.x0, y: y, s: rotL, d: obs });
+        var ye = y + 0.5;
+        for (var li = 1; li <= ENL; li++) blocos.push({ p: p, t: 'risco', x: L.x0, y: ye + li * ELH, w: L.x1 - L.x0 });
+        escritas.push({ p: p, x: L.x0 - 1, y: ye, w: L.x1 - L.x0 + 2, h: ENL * ELH + 2, k: b.k });
+        y = ye + ENL * ELH + 3;
+      });
+    }
     // Consideração pessoal: linhas para escrever à mão. O app mostra o recorte da foto para o professor digitar.
     var NL = 6, LH = 7, hc = 11 + NL * LH;
     cabe(hc);
     y += 2;
-    blocos.push({ p: p, t: 'tit', x: L.x0, y: y, s: (SEC.length + 1) + '. CONSIDERAÇÃO PESSOAL DO PROFESSOR' });
+    blocos.push({ p: p, t: 'tit', x: L.x0, y: y, s: (nSec + 1) + '. CONSIDERAÇÃO PESSOAL DO PROFESSOR' });
     blocos.push({ p: p, t: 'txt', x: L.x0, y: y + 4.5, s: 'Escreva com suas palavras uma observação sobre o estudante (opcional). Use letra legível: a coordenação vai digitar este texto.', f: 7.6, i: 1 });
     var y0 = y + 7;
     for (var i = 1; i <= NL; i++) blocos.push({ p: p, t: 'risco', x: L.x0, y: y0 + i * LH, w: L.x1 - L.x0 });
     var consid = { p: p, x: L.x0 - 1, y: y0, w: L.x1 - L.x0 + 2, h: NL * LH + 2 };
     y = y0 + NL * LH + 3;
-    return { paginas: p, blocos: blocos, caixas: caixas, consid: consid };
+    return { paginas: p, blocos: blocos, caixas: caixas, consid: consid, escritas: escritas };
   }
 
   // ===== QR =====
@@ -363,7 +413,8 @@
     var lay = layout(cfg, compNome, cod.anoEsc, cod.ver);
     var cxs = lay.caixas.filter(function (c) { return c.p === cod.pag; });
     var rec = lay.consid && lay.consid.p === cod.pag ? recortar(img, H, lay.consid, 6) : null;
-    return { ok: true, cod: cod, compNome: compNome, valores: cxs.map(function (c) { return miolo(b, w, h, H, c.x, c.y); }), recorte: rec };
+    var recs = (lay.escritas || []).filter(function (e) { return e.p === cod.pag; }).map(function (e) { return { k: e.k, img: recortar(img, H, e, 6) }; });
+    return { ok: true, cod: cod, compNome: compNome, valores: cxs.map(function (c) { return miolo(b, w, h, H, c.x, c.y); }), recorte: rec, recortes: recs };
   }
 
   /* Junta as páginas lidas de um mesmo estudante e devolve o que vai para o formulário do app.
@@ -375,7 +426,7 @@
     for (var p = 1; p <= lay.paginas; p++) if (lidas.indexOf(p) < 0) faltam.push(p);
     var porPag = {};
     lay.caixas.forEach(function (c) { (porPag[c.p] = porPag[c.p] || []).push(c); });
-    var grupos = {}, hab = {}, nivel = [], ee = null;
+    var grupos = {}, hab = {}, nivel = [], ee = null, enc = {};
     lidas.forEach(function (p) {
       (porPag[p] || []).forEach(function (c, i) {
         var v = paginas[p][i]; c = { chave: c.chave, rot: c.rot, v: v };
@@ -383,6 +434,9 @@
         else if (c.chave.t === 'g') (grupos[c.chave.k] = grupos[c.chave.k] || []).push(c);
         else if (c.chave.t === 'h') { var hk = c.chave.a + c.chave.ano + '-' + c.chave.i; (hab[hk] = hab[hk] || []).push(c); }
         else if (c.chave.t === 'nv') nivel.push(c);
+        else if (c.chave.t === 'e' || c.chave.t === 'ef' || c.chave.t === 'ed') {
+          var eb = enc[c.chave.k] = enc[c.chave.k] || { e: [], ef: [], ed: [] }; eb[c.chave.t].push(c);
+        }
       });
     });
     function marcado(c) { return c.v >= MARCA; }
@@ -437,6 +491,42 @@
       }
       var tem = Object.keys(h.itens).length || Object.keys(h.outro).length || h.nivel != null;
       if (tem) d.hab = h; else delete d.hab;
+    }
+    // Observações para encaminhamento
+    if (Object.keys(enc).length) {
+      var oe = d.enc || {};
+      (cfg.ENC || []).forEach(function (b) {
+        var cx = enc[b.k]; if (!cx) return;
+        var ant = oe[b.k] || {}, on = cx.e.filter(marcado);
+        cx.e.concat(cx.ef, cx.ed).filter(duvida).forEach(function (c) {
+          alertas.push({ rot: c.rot, motivo: 'marcação fraca, confira', sel: c.chave.t === 'e' ? { t: 'e', k: b.k, v: c.chave.v } : { t: 'es', id: 'e-' + b.k + (c.chave.t === 'ef' ? '-f' : '-d') } });
+        });
+        var vs = on.map(function (c) { return c.chave.v; });
+        if (vs.indexOf('n') >= 0 && vs.length > 1) {
+          vs = vs.filter(function (x) { return x !== 'n'; });
+          alertas.push({ rot: b.t, motivo: '"Não observo nenhum destes sinais" foi marcado junto com sinais; ficaram os sinais', sel: { t: 'e', k: b.k, v: vs[0] } });
+        }
+        function umDe(lista, sufixo, rot) {
+          var m = lista.filter(marcado).sort(function (a, c) { return c.v - a.v; });
+          if (m.length > 1) alertas.push({ rot: b.t + ', ' + rot, motivo: 'mais de uma opção marcada; ficou a mais forte', sel: { t: 'es', id: 'e-' + b.k + sufixo } });
+          return m.length ? m[0].chave.i : null;
+        }
+        if (b.acoes) {
+          if (vs.length || ant.ex) oe[b.k] = { s: vs, ex: ant.ex || '' }; else delete oe[b.k];
+        } else if (vs.length === 1 && vs[0] === 'n') {
+          oe[b.k] = { nenhum: 1 };
+        } else if (vs.length) {
+          var e = { s: vs, ex: ant.ex || '', sit: ant.sit || '', aj: ant.aj || '' };
+          var f = umDe(cx.ef, '-f', 'frequência'), dd = umDe(cx.ed, '-d', 'desde quando');
+          if (f == null) f = ant.f; if (dd == null) dd = ant.d;
+          if (f != null) e.f = f; if (dd != null) e.d = dd;
+          oe[b.k] = e;
+        } else {
+          delete oe[b.k];
+          alertas.push({ rot: b.t, motivo: 'bloco sem resposta na folha; o professor precisa marcar um sinal ou "Não observo"', sel: { t: 'e', k: b.k, v: 'n' } });
+        }
+      });
+      d.enc = oe;
     }
     return { dados: d, alertas: alertas, lidas: lidas, faltam: faltam, total: lay.paginas };
   }

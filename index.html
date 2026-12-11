@@ -1192,7 +1192,7 @@ function htmlEnc() {
 function aplicarEnc() {
   ENC.forEach(function (b) {
     var marc = [].some.call(document.getElementsByName('e-' + b.k), function (x) { return x.checked && x.value !== 'n'; });
-    $('#e-' + b.k + '-det').hidden = !(marc || b.acoes || $('#e-' + b.k + '-ex').value.trim());
+    $('#e-' + b.k + '-det').hidden = !(marc || b.acoes || $('#e-' + b.k + '-ex').value.trim() || $('#e-' + b.k + '-det').querySelector('.recEnc'));
   });
 }
 function valNum(id) { var v = $(id).value; return v === '' ? null : Number(v); }
@@ -1341,7 +1341,8 @@ $('#form').addEventListener('submit', function (e) {
   var f = filtroAtual(), dados = lerDados();
   var tem = Object.keys(dados).some(function (k) { return k !== 'ee' && (k !== 'enc' || Object.keys(dados.enc).length); }) || $('#f-consid').value.trim();
   if (!tem) { $('#form-msg').textContent = 'Marque pelo menos uma opção ou escreva sua consideração.'; return; }
-  var errEnc = validarEnc(dados.enc, !!folhaAtual);
+  // folhas impressas antes da versão 3 não trazem as observações para encaminhamento
+  var errEnc = validarEnc(dados.enc, !!(folhaAtual && Number(folhaAtual.cod.ver) < 3));
   if (errEnc) { $('#form-msg').textContent = errEnc; toast(errEnc); return; }
   var c = { id: meu ? meu.id : '', anoLetivo: f.ano, periodo: f.per, turma: atual.turma, estudanteId: atual.id, estudante: atual.nome,
     componente: f.comp, professor: $('#f-prof').value.trim(), dados: dados, consideracao: $('#f-consid').value.trim() };
@@ -1956,7 +1957,7 @@ $('#btn-baixar').addEventListener('click', function () {
 
 
 // ---------- aba Folhas (imprimir com QR Code e ler a foto) ----------
-var CFG_FOLHA = { SECOES: SECOES, HAB: HAB, AREAS: AREAS, NIVEIS: NIVEIS_ESCRITA, areasDoComp: areasDoComp, rotuloHab: rotuloHab };
+var CFG_FOLHA = { SECOES: SECOES, HAB: HAB, AREAS: AREAS, NIVEIS: NIVEIS_ESCRITA, areasDoComp: areasDoComp, rotuloHab: rotuloHab, ENC: ENC, FREQ: FREQ, DESDE: DESDE };
 var COMP_NOMES = COMPS.map(function (c) { return c.n; });
 var fila = [], filaSeq = 0, folhaAtual = null;
 
@@ -2049,6 +2050,11 @@ function lerArquivos(files) {
             rc.getContext('2d').putImageData(new ImageData(r.recorte.data, r.recorte.width, r.recorte.height), 0, 0);
             item.recorte = rc.toDataURL('image/jpeg', 0.85);
           }
+          (r.recortes || []).forEach(function (x) {
+            var rc2 = document.createElement('canvas'); rc2.width = x.img.width; rc2.height = x.img.height;
+            rc2.getContext('2d').putImageData(new ImageData(x.img.data, x.img.width, x.img.height), 0, 0);
+            (item.escritas = item.escritas || {})[x.k] = rc2.toDataURL('image/jpeg', 0.85);
+          });
           item.res = FolhaREL.interpretar(CFG_FOLHA, r.compNome, r.cod.anoEsc, item.paginas, {}, GRUPOS, r.cod.ver);
         });
       }).catch(function (e) { tmp.st = 'erro'; tmp.erro = e.message; });
@@ -2085,7 +2091,7 @@ $('#fila').addEventListener('click', function (e) {
 });
 
 function limparFolha() {
-  folhaAtual = null; $('#avisoFolha').hidden = true; $('#btn-folhas').hidden = true; $('#recorteFolha').hidden = true; $('#recorteFolha').innerHTML = '';
+  folhaAtual = null; [].forEach.call(document.querySelectorAll('.recEnc'), function (x) { x.remove(); }); $('#avisoFolha').hidden = true; $('#btn-folhas').hidden = true; $('#recorteFolha').hidden = true; $('#recorteFolha').innerHTML = '';
   [].forEach.call(document.querySelectorAll('.conferir'), function (x) { x.classList.remove('conferir'); });
 }
 function abrirDaFolha(f) {
@@ -2102,6 +2108,14 @@ function abrirDaFolha(f) {
     if (c.prof) $('#f-prof').value = c.prof;
     if (f.recorte) { $('#recorteFolha').innerHTML = '<span class="lbl">Escrito à mão na folha</span><img src="' + f.recorte + '" alt="Consideração escrita à mão na folha">' +
       '<span class="hint">Digite o texto no campo abaixo. Se o espaço estiver em branco, o professor não escreveu nada.</span>'; $('#recorteFolha').hidden = false; }
+    Object.keys(f.escritas || {}).forEach(function (k) {
+      var det = document.getElementById('e-' + k + '-det'); if (!det) return;
+      var b = ENC.filter(function (x) { return x.k === k; })[0];
+      det.insertAdjacentHTML('afterbegin', '<div class="recEnc" style="display:flex;flex-direction:column;gap:6px"><span class="lbl">Escrito à mão na folha</span>' +
+        '<img src="' + f.escritas[k] + '" alt="Texto escrito à mão neste bloco" style="width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:#fff">' +
+        '<span class="hint">' + (b && b.acoes ? 'Digite o texto no campo abaixo.' : 'Passe para os campos abaixo: situações, o que ajuda e o exemplo.') + ' Se estiver em branco, o professor não escreveu nada.</span></div>');
+    });
+    aplicarEnc();
     var marcados = [];
     r.alertas.forEach(function (a) {
       var el = null, s = a.sel;
@@ -2109,12 +2123,14 @@ function abrirDaFolha(f) {
       else if (s.t === 'g') { var i = document.querySelector('input[name="g-' + s.k + '"][value="' + s.v + '"]'); el = i && i.closest('label.chip'); }
       else if (s.t === 'h') { var j = document.querySelector('input[name="h-' + s.hk + '"]'); el = j && j.closest('.hab-row'); }
       else if (s.t === 'nv') { var n = document.querySelector('input[name="nivelEscrita"][value="' + s.i + '"]'); el = n && n.closest('label.chip'); }
+      else if (s.t === 'e') { var ei = document.querySelector('input[name="e-' + s.k + '"][value="' + s.v + '"]'); el = ei && ei.closest('label.chip'); }
+      else if (s.t === 'es') { var es = document.getElementById(s.id); el = es && es.closest('label'); }
       if (el) { el.classList.add('conferir'); marcados.push(el); }
     });
     [].forEach.call(document.querySelectorAll('#habSec details.mais'), function (d) {
       if (d.querySelector('input:checked') || d.querySelector('.conferir')) d.open = true;
     });
-    var h = '<b>Marcações lidas da folha.</b> Confira as opções abaixo, digite a consideração escrita à mão (aparece no fim da tela), confira o nome do professor e toque em ' + (meu ? '"Salvar alterações"' : '"Salvar minha parte"') + '.';
+    var h = '<b>Marcações lidas da folha.</b> Confira as opções abaixo, digite os textos escritos à mão nas observações para encaminhamento e a consideração (aparece no fim da tela), confira o nome do professor e toque em ' + (meu ? '"Salvar alterações"' : '"Salvar minha parte"') + '.';
     if (r.faltam.length) h += '<br>Faltou ler ' + (r.faltam.length === 1 ? 'a página ' : 'as páginas ') + joinPt(r.faltam.map(String)) + ' de ' + r.total + '. ' + (meu ? 'Os itens dessas páginas ficaram como estavam no seu registro.' : 'Os itens dessas páginas ficaram em branco.');
     if (r.alertas.length) h += '<ul>' + r.alertas.map(function (a) { return '<li>' + esc(a.rot) + ': ' + esc(a.motivo) + '</li>'; }).join('') + '</ul>' +
       '<div class="hint" style="margin-top:4px">Esses itens estão com contorno tracejado.</div>';
