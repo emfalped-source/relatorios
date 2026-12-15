@@ -18,3 +18,10 @@ Relatórios de desenvolvimento dos estudantes da Escola Municipal Francisca Alve
 - Os registros ficam numa planilha do Google Drive da escola, nunca neste repositório.
 
 Endereço: https://emfalped-source.github.io/relatorios/
+
+## Salvamento automático (15/12/2026)
+
+- Preencher: o que o professor marca ou escreve vai para o servidor sozinho, 2 segundos depois da última mudança. Antes de enviar, fica guardado no aparelho; sem internet, sobe quando a conexão volta, e ao reabrir o estudante o app recupera o que não tinha ido.
+- Enquanto faltar bloco obrigatório, a parte fica guardada só no aparelho e vai para o servidor quando estiver completa.
+- Folha lida pela câmera continua esperando o professor conferir e tocar em Salvar.
+- Relatório: o texto digitado na folha é salvo sozinho como edição. Trocar o/a ou a data só salva sozinho se a folha já tem edição (para não congelar o texto sem querer).

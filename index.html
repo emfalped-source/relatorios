@@ -426,7 +426,7 @@ input[type=password]{font:inherit;color:var(--ink);background:var(--bg);border:1
           </details>
           <div class="aviso-folha" id="d-edinfo" hidden></div>
           <div class="aviso-folha" id="d-corrigir" hidden></div>
-          <p class="hint" style="margin:0">Toque no texto da folha abaixo para corrigir ou acrescentar o que quiser e depois em <b>Salvar edição</b>. A versão salva abre para todos que têm acesso ao estudante, em qualquer aparelho. Mudar o tratamento (o/a) refaz o texto a partir dos registros.</p>
+          <p class="hint" style="margin:0">Toque no texto da folha abaixo para corrigir ou acrescentar o que quiser. O que você digita é salvo sozinho. A versão salva abre para todos que têm acesso ao estudante, em qualquer aparelho. Mudar o tratamento (o/a) refaz o texto a partir dos registros.</p>
           <div class="actions">
             <button class="btn" id="btn-voltar" type="button">Voltar</button>
             <button class="btn primary" id="btn-saled" type="button">Salvar edição</button>
@@ -1297,6 +1297,7 @@ function renderEstList() {
 
 // idAlvo: abre um registro específico (para corrigir marcações, inclusive o de outro professor, se for a coordenação)
 function abrirEstudante(depois, idAlvo) {
+  rodarParte();
   var f = filtroAtual();
   if (typeof depois !== 'function') { depois = null; limparFolha(); }
   $('#f-prof').readOnly = false;
@@ -1311,7 +1312,7 @@ function abrirEstudante(depois, idAlvo) {
     '<div class="prog">' + (outros.length ? outros.map(function (c) { return '<span class="pill">' + esc(c.componente) + '</span>'; }).join('') : '<span class="hint">Nenhum outro professor registrou ainda.</span>') + '</div>';
   $('#corpo').hidden = false; $('#form-msg').textContent = ''; $('#habSec').dataset.ano = '';
   $('#f-prof').value = SESS.eu.nome || '';
-  if (!minha) { meu = null; preencherDados({ ee: outrosEE(atual.id, f) }); $('#f-consid').value = ''; $('#diagAviso').hidden = true; $('#btn-apagar').hidden = true; $('#btn-salvar').textContent = 'Salvar minha parte'; if (depois) depois({ ee: outrosEE(atual.id, f) }); return; }
+  if (!minha) { meu = null; preencherDados({ ee: outrosEE(atual.id, f) }); $('#f-consid').value = ''; $('#diagAviso').hidden = true; $('#btn-apagar').hidden = true; $('#btn-salvar').textContent = 'Salvar minha parte'; if (depois) depois({ ee: outrosEE(atual.id, f) }); else recuperarRasc(); return; }
   chamar('Abrindo seu registro…', 'contribuicoes', atual.id, f.ano, f.per).then(function (lista) {
     meu = lista.filter(function (c) { return c.id === minha.id; })[0] || null;
     preencherDados(meu ? meu.dados : {}); $('#f-consid').value = meu ? meu.consideracao : ''; checarDiag();
@@ -1319,9 +1320,15 @@ function abrirEstudante(depois, idAlvo) {
     var deOutro = !!(meu && meu.usuario !== SESS.eu.usuario);
     $('#f-prof').readOnly = deOutro;
     if (deOutro) $('#alvo').insertAdjacentHTML('beforeend', '<div class="hint" style="flex-basis:100%"><b>Corrigindo o registro de ' + esc(meu.professor || meu.usuario) + '.</b> Mude as opções erradas e toque em "Salvar alterações". O registro continua no nome dele.</div>');
-    $('#btn-apagar').hidden = !meu; $('#btn-salvar').textContent = meu ? 'Salvar alterações' : 'Salvar minha parte';
-    if (depois) depois(meu ? meu.dados : {});
+    $('#btn-apagar').hidden = !meu; $('#btn-salvar').textContent = meu ? 'Salvar agora' : 'Salvar minha parte';
+    if (depois) depois(meu ? meu.dados : {}); else recuperarRasc();
   }).catch(function (err) { toast(err.message); });
+}
+function recuperarRasc() {
+  var k = chaveAtual(), r = k && rascunhos()[k]; if (!r) return;
+  preencherDados(r.c.dados); $('#f-consid').value = r.c.consideracao || ''; if (r.c.professor && !$('#f-prof').readOnly) $('#f-prof').value = r.c.professor; checarDiag();
+  toast('Recuperei o que você marcou e ainda não tinha ido para o servidor.');
+  agendarParte();
 }
 var EECACHE = {};
 function outrosEE(id, f) { return !!EECACHE[id + '|' + f.ano + '|' + f.per]; }
@@ -1338,24 +1345,109 @@ $('#estList').addEventListener('click', function (e) {
 $('#form').addEventListener('submit', function (e) {
   e.preventDefault();
   if (!atual) return;
-  var f = filtroAtual(), dados = lerDados();
+  var p = montarParte();
+  if (!p || p.vazio) { $('#form-msg').textContent = 'Marque pelo menos uma opção ou escreva sua consideração.'; return; }
+  if (p.erro) { $('#form-msg').textContent = p.erro; toast(p.erro); return; }
+  clearTimeout(tParte); tParte = null; parteFila = null;
+  enviarParte(p, true).catch(function (err) { $('#form-msg').textContent = err.message; if (!SESS) show('login'); });
+});
+
+// ---------- salvamento automático ----------
+// Tudo o que o professor marca ou escreve vai para o servidor sozinho, 2 segundos depois da última mudança.
+// Antes de enviar, fica guardado neste aparelho: sem internet, nada se perde e o envio acontece quando a rede volta.
+// Folha lida pela câmera continua esperando o professor conferir e tocar em Salvar.
+var RASC = 'relatorios_rascunhos_v1';
+function rascunhos() { try { return JSON.parse(lsGet(RASC) || '{}') || {}; } catch (e) { return {}; } }
+function guardarRasc(k, v) { var r = rascunhos(); if (v == null) delete r[k]; else r[k] = v; lsSet(RASC, Object.keys(r).length ? JSON.stringify(r) : null); }
+function horaAgora() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+function semRede(err) { return /conex|internet|Failed to fetch/i.test(String(err && err.message || err)); }
+var IDPARTE = {};
+function chaveAtual() {
+  if (!atual || !SESS || !SESS.eu) return '';
+  var f = filtroAtual(), outro = meu && meu.usuario && meu.usuario !== SESS.eu.usuario ? meu.id : '';
+  return ['parte', SESS.eu.usuario, atual.id, f.ano, f.per, f.comp, outro].join('|');
+}
+function montarParte() {
+  if (!atual || $('#corpo').hidden) return null;
+  var f = filtroAtual(); if (!f.comp) return null;
+  var dados = lerDados();
   var tem = Object.keys(dados).some(function (k) { return k !== 'ee' && (k !== 'enc' || Object.keys(dados.enc).length); }) || $('#f-consid').value.trim();
-  if (!tem) { $('#form-msg').textContent = 'Marque pelo menos uma opção ou escreva sua consideração.'; return; }
+  if (!tem) return { vazio: true };
   // folhas impressas antes da versão 3 não trazem as observações para encaminhamento
   var errEnc = validarEnc(dados.enc, !!(folhaAtual && Number(folhaAtual.cod.ver) < 3));
-  if (errEnc) { $('#form-msg').textContent = errEnc; toast(errEnc); return; }
-  var c = { id: meu ? meu.id : '', anoLetivo: f.ano, periodo: f.per, turma: atual.turma, estudanteId: atual.id, estudante: atual.nome,
+  var k = chaveAtual();
+  var c = { id: meu ? meu.id : (IDPARTE[k] || ''), anoLetivo: f.ano, periodo: f.per, turma: atual.turma, estudanteId: atual.id, estudante: atual.nome,
     componente: f.comp, professor: $('#f-prof').value.trim(), dados: dados, consideracao: $('#f-consid').value.trim() };
-  chamar('Salvando…', 'salvarContribuicao', c).then(function (res) {
-    setDados(res); meu = res.salvo; if (dados.ee) EECACHE[atual.id + '|' + f.ano + '|' + f.per] = 1;
-    toast('Sua parte foi salva'); $('#btn-apagar').hidden = false; $('#btn-salvar').textContent = 'Salvar alterações';
-    if (folhaAtual) { folhaAtual.salvo = true; renderFila(); }
-    $('#form-msg').textContent = EDICOES[chaveEd(atual.id, f.ano, f.per)] ?
-      'Salvo. Atenção: este relatório tem uma versão editada salva. Ao abrir o relatório, toque em "Descartar edição" para o texto ser refeito com a correção, ou corrija o texto à mão.' :
-      'Salvo. Toque em "Ver relatório do estudante" para conferir o texto corrigido.';
+  return { c: c, k: k, em: Date.now(), erro: errEnc || '' };
+}
+function enviarParte(p, manual) {
+  var c = p.c, k = p.k;
+  if (!c.id && IDPARTE[k]) c.id = IDPARTE[k];
+  var pr = manual ? chamar('Salvando…', 'salvarContribuicao', c) : api('salvarContribuicao', c);
+  return pr.then(function (res) {
+    setDados(res); if (res.salvo) IDPARTE[k] = res.salvo.id;
+    var r = rascunhos()[k]; if (r && r.em <= p.em) guardarRasc(k, null);
+    if (c.dados.ee) EECACHE[c.estudanteId + '|' + c.anoLetivo + '|' + c.periodo] = 1;
+    if (chaveAtual() === k) {
+      meu = res.salvo; $('#btn-apagar').hidden = false; $('#btn-salvar').textContent = 'Salvar agora';
+      if (folhaAtual) { folhaAtual.salvo = true; renderFila(); }
+      var temEd = EDICOES[chaveEd(c.estudanteId, c.anoLetivo, c.periodo)];
+      $('#form-msg').textContent = (manual ? 'Salvo.' : 'Salvo automaticamente às ' + horaAgora() + '.') + (temEd ?
+        ' Atenção: este relatório tem uma versão editada salva. Ao abrir o relatório, toque em "Descartar edição" para o texto ser refeito com a correção, ou corrija o texto à mão.' : '');
+      if (manual) toast('Sua parte foi salva');
+    }
     renderEstList();
-  }).catch(function (err) { $('#form-msg').textContent = err.message; if (!SESS) show('login'); });
+  });
+}
+var tParte = null, parteRodando = false, parteFila = null;
+function agendarParte() {
+  if (folhaAtual && !folhaAtual.salvo) return; // folha lida pela câmera: o professor confere e toca em Salvar
+  var p = montarParte(); if (!p) return;
+  if (p.vazio) return;
+  if (p.erro) {
+    // incompleto: fica guardado neste aparelho e vai para o servidor quando o professor completar
+    clearTimeout(tParte); tParte = null; parteFila = null;
+    guardarRasc(p.k, { c: p.c, em: p.em, incompleto: true });
+    $('#form-msg').textContent = 'Guardado neste aparelho. Vai para o servidor quando estiver completo: ' + p.erro; return;
+  }
+  guardarRasc(p.k, { c: p.c, em: p.em });
+  parteFila = p; $('#form-msg').textContent = 'Salvando em instantes…';
+  clearTimeout(tParte); tParte = setTimeout(rodarParte, 2000);
+}
+function rodarParte() {
+  clearTimeout(tParte); tParte = null;
+  if (parteRodando || !parteFila) return;
+  var p = parteFila; parteFila = null; parteRodando = true;
+  if (chaveAtual() === p.k) $('#form-msg').textContent = 'Salvando…';
+  enviarParte(p, false).catch(function (err) {
+    if (chaveAtual() === p.k) $('#form-msg').textContent = semRede(err) ? 'Sem internet: o que você marcou está guardado neste aparelho e vai para o servidor quando a conexão voltar.' : 'Não foi salvo: ' + err.message;
+    if (!SESS) show('login');
+  }).then(function () { parteRodando = false; if (parteFila) rodarParte(); });
+}
+['input', 'change'].forEach(function (ev) {
+  $('#corpo').addEventListener(ev, function (e) {
+    var t = e.target; if (!t || !/INPUT|TEXTAREA|SELECT/.test(t.tagName)) return;
+    if (ev === 'input' && (t.type === 'checkbox' || t.type === 'radio')) return;
+    agendarParte();
+  });
 });
+// toque para desmarcar uma opção única não dispara "change"
+$('#corpo').addEventListener('click', function (e) { if (e.target.closest && e.target.closest('label.chip')) setTimeout(agendarParte, 0); });
+// o que ficou guardado no aparelho (sem internet) sobe sozinho
+function enviarRascunhos() {
+  if (!SESS || !SESS.token || !SESS.eu) return;
+  var r = rascunhos(), atualK = chaveAtual();
+  Object.keys(r).forEach(function (k) {
+    if (k.indexOf('parte|' + SESS.eu.usuario + '|') !== 0 || r[k].incompleto || (k === atualK && (tParte || parteRodando))) return;
+    var c = r[k].c;
+    if (!c.id) { var ja = contribsDe(c.estudanteId, c.anoLetivo, c.periodo).filter(function (x) { return x.usuario === SESS.eu.usuario && x.componente === c.componente; })[0]; if (ja) c.id = ja.id; }
+    enviarParte({ c: c, k: k, em: r[k].em }, false).catch(function () {});
+  });
+  Object.keys(r).forEach(function (k) { if (k.indexOf('ed|') === 0) enviarEdRasc(k, r[k]); });
+}
+window.addEventListener('online', function () { rodarParte(); rodarEd(); enviarRascunhos(); });
+document.addEventListener('visibilitychange', function () { if (document.hidden) { rodarParte(); rodarEd(); } });
+window.addEventListener('pagehide', function () { rodarParte(); rodarEd(); });
 $('#btn-apagar').addEventListener('click', function () {
   if (!meu) return;
   var bt = $('#btn-apagar');
@@ -1752,6 +1844,11 @@ function abrirRelatorio(est, ano, per, voltar) {
     limparComplementos(); destUI();
     if (ed && ed.blocos && ed.blocos.length) renderBlocos(ed.blocos); else renderDoc();
     infoEdicao(); show('doc'); window.scrollTo(0, 0);
+    var rk = chaveRascEd({ estudanteId: est.id, anoLetivo: ano, periodo: per }), rr = rascunhos()[rk];
+    if (rr && rr.e && rr.e.blocos) {
+      $('#d-gen').value = rr.e.genero || $('#d-gen').value; if (rr.e.data) $('#d-data').value = rr.e.data;
+      renderBlocos(rr.e.blocos); toast('Recuperei a edição que ainda não tinha ido para o servidor.'); agendarEd();
+    }
   }).catch(function (err) { carga(false); toast(err.message); });
 }
 function setG() {
@@ -1821,8 +1918,46 @@ $('#d-corrigir').addEventListener('click', function (e) {
   abrirEstudante(null, c.id);
   setTimeout(function () { if (!$('#corpo').hidden) $('#alvo').scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 300);
 });
-function marcarSujo() { if (!docCtx) return; docCtx.sujo = true; $('#d-msg').textContent = 'Alterações ainda não salvas.'; }
-$('#doc').addEventListener('input', marcarSujo);
+function marcarSujo(digitou) {
+  if (!docCtx) return; docCtx.sujo = true;
+  // texto digitado na folha salva sozinho; trocar o/a ou a data só salva sozinho se a folha já tem edição
+  if (docCtx.dest === 'int' && (digitou === true || docCtx.edicao)) agendarEd();
+  else $('#d-msg').textContent = 'Alterações ainda não salvas.';
+}
+$('#doc').addEventListener('input', function () { marcarSujo(true); });
+function dadosEd() {
+  return { estudanteId: docCtx.est.id, estudante: docCtx.est.nome, turma: docCtx.est.turma, anoLetivo: docCtx.ano, periodo: docCtx.per,
+    genero: $('#d-gen').value, data: $('#d-data').value, blocos: blocosDaFolha() };
+}
+function chaveRascEd(e) { return 'ed|' + (SESS && SESS.eu ? SESS.eu.usuario : '') + '|' + chaveEd(e.estudanteId, e.anoLetivo, e.periodo); }
+var tEd = null, edRodando = false, edFila = null;
+function agendarEd() {
+  if (!docCtx || docCtx.dest !== 'int') return;
+  var e = dadosEd(), em = Date.now();
+  guardarRasc(chaveRascEd(e), { e: e, em: em });
+  edFila = { e: e, ctx: docCtx, em: em }; $('#d-msg').textContent = 'Salvando em instantes…';
+  clearTimeout(tEd); tEd = setTimeout(rodarEd, 2500);
+}
+function gravarEd(e, em) {
+  return api('salvarEdicao', e).then(function (ed) {
+    var k = chaveRascEd(e), r = rascunhos()[k]; if (r && r.em <= em) guardarRasc(k, null);
+    EDICOES[chaveEd(ed.estudanteId, ed.anoLetivo, ed.periodo)] = ed; return ed;
+  });
+}
+function enviarEdRasc(k, r) { if (k.indexOf('ed|' + SESS.eu.usuario + '|') === 0 && !(edFila || edRodando)) gravarEd(r.e, r.em).catch(function () {}); }
+function rodarEd() {
+  clearTimeout(tEd); tEd = null;
+  if (edRodando || !edFila) return;
+  var x = edFila; edFila = null; edRodando = true;
+  if (docCtx === x.ctx) $('#d-msg').textContent = 'Salvando…';
+  gravarEd(x.e, x.em).then(function (ed) {
+    x.ctx.edicao = ed; if (!edFila) x.ctx.sujo = false;
+    if (docCtx === x.ctx && !edFila) { infoEdicao(); $('#d-msg').textContent = 'Salvo automaticamente às ' + horaAgora() + '.'; }
+  }).catch(function (err) {
+    if (docCtx === x.ctx) $('#d-msg').textContent = semRede(err) ? 'Sem internet: a edição está guardada neste aparelho e vai para o servidor quando a conexão voltar.' :
+      /desconhecida/.test(err.message) ? 'O servidor ainda não foi atualizado para salvar edições.' : 'Não foi salvo: ' + err.message;
+  }).then(function () { edRodando = false; if (edFila) rodarEd(); });
+}
 $('#d-gen').addEventListener('change', function () { renderDoc(); marcarSujo(); });
 // Destino do relatório: cada um refaz o texto com o que cabe a quem recebe. Só a versão interna pode ser salva.
 function destUI() {
@@ -1872,10 +2007,10 @@ $('#d-data').addEventListener('change', function () {
 });
 $('#btn-saled').addEventListener('click', function () {
   if (!docCtx) return;
-  var e = { estudanteId: docCtx.est.id, estudante: docCtx.est.nome, turma: docCtx.est.turma, anoLetivo: docCtx.ano, periodo: docCtx.per,
-    genero: $('#d-gen').value, data: $('#d-data').value, blocos: blocosDaFolha() };
+  clearTimeout(tEd); tEd = null; edFila = null;
+  var e = dadosEd();
   chamar('Salvando a edição…', 'salvarEdicao', e).then(function (ed) {
-    docCtx.edicao = ed; docCtx.sujo = false; EDICOES[chaveEd(ed.estudanteId, ed.anoLetivo, ed.periodo)] = ed;
+    docCtx.edicao = ed; docCtx.sujo = false; EDICOES[chaveEd(ed.estudanteId, ed.anoLetivo, ed.periodo)] = ed; guardarRasc(chaveRascEd(e), null);
     infoEdicao(); toast('Edição salva');
   }).catch(function (err) {
     $('#d-msg').textContent = /desconhecida/.test(err.message) ? 'O servidor ainda não foi atualizado para salvar edições.' : err.message;
@@ -1931,6 +2066,7 @@ function wordFile() {
 }
 $('#btn-voltar').addEventListener('click', function () {
   var bt = this;
+  if (edFila) { rodarEd(); if (docCtx) docCtx.sujo = false; }
   if (docCtx && docCtx.sujo && bt.dataset.conf !== '1') {
     bt.dataset.conf = '1'; bt.textContent = 'Sair sem salvar?';
     $('#d-msg').textContent = 'Há alterações não salvas. Toque em Salvar edição ou toque de novo em Voltar para sair sem salvar.';
@@ -2152,6 +2288,8 @@ function show(v) {
   topo();
 }
 [].forEach.call(document.querySelectorAll('nav.tabs button'), function (b) { b.addEventListener('click', function () {
+  if (edFila) { rodarEd(); if (docCtx) docCtx.sujo = false; }
+  rodarParte();
   if (view === 'doc' && docCtx && docCtx.sujo && b.dataset.conf !== '1') {
     b.dataset.conf = '1'; setTimeout(function () { b.dataset.conf = ''; }, 4000);
     toast('Há alterações não salvas no relatório. Toque de novo para sair sem salvar.'); return;
@@ -2192,7 +2330,7 @@ $('#loginForm').addEventListener('submit', function (e) {
 
 function carregarTudo() {
   chamar('Carregando turmas e registros…', 'iniciar').then(function (d) {
-    $('#conn').hidden = true; setDados(d); carregarEdicoes();
+    $('#conn').hidden = true; setDados(d); carregarEdicoes(); setTimeout(enviarRascunhos, 1500);
     if (d.eu) { SESS.eu = d.eu; lsSet(CHAVE, JSON.stringify(SESS)); }
     show(view === 'login' || view === 'doc' ? 'preencher' : view);
   }).catch(function (err) {
